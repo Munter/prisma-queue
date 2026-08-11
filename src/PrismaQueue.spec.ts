@@ -4,6 +4,7 @@ import { debug, serializeError, waitFor } from "src/utils";
 import {
   createEmailQueue,
   createEmailQueueNonTransactional,
+  createScopedPrisma,
   DEFAULT_POLL_INTERVAL,
   prisma,
   waitForNextEvent,
@@ -518,6 +519,53 @@ describe("PrismaQueue", () => {
       afterAll(() => {
         void queue.stop();
       });
+    });
+  });
+
+  describe("schema qualification", () => {
+    // Prisma qualifies delegate queries with the driver adapter's schema but sends raw queries as
+    // written — the queue reads the schema off the client so its raw SQL follows suit.
+    const SCHEMA = "prisma_queue_schema_test";
+    const scopedPrisma = createScopedPrisma(SCHEMA);
+    let queue: PrismaQueue<EmailJobPayload, EmailJobResult, typeof scopedPrisma>;
+    beforeAll(async () => {
+      // Clone the pushed `public.queue_jobs` into a scoped schema so the table cannot drift.
+      await prisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
+      await prisma.$executeRawUnsafe(`CREATE SCHEMA "${SCHEMA}"`);
+      await prisma.$executeRawUnsafe(
+        `CREATE TABLE "${SCHEMA}"."queue_jobs" (LIKE "public"."queue_jobs" INCLUDING ALL)`,
+      );
+      queue = createQueue<EmailJobPayload, EmailJobResult, typeof scopedPrisma>(
+        { prisma: scopedPrisma, name: "schema-scoped", transactional: true },
+        async () => ({ code: "200" }),
+      );
+    });
+    beforeEach(async () => {
+      await scopedPrisma.$executeRawUnsafe(`DELETE FROM "${SCHEMA}"."queue_jobs"`);
+      void queue.start();
+    });
+    afterEach(() => {
+      void queue.stop();
+    });
+    it("should properly process a job in the scoped schema", async () => {
+      const job = await queue.enqueue({ email: "foo@bar.com" });
+      await waitForNextJob(queue);
+      const record = (await job.fetch())!;
+      expect(record.finishedAt).toBeInstanceOf(Date);
+      // enqueue (delegate) and dequeue (raw SQL) addressed the same scoped table, not `public`.
+      const [scoped] = await prisma.$queryRawUnsafe<{ count: bigint }[]>(
+        `SELECT COUNT(*) AS count FROM "${SCHEMA}"."queue_jobs" WHERE "queue" = $1`,
+        "schema-scoped",
+      );
+      expect(Number(scoped?.count)).toBe(1);
+      const [leaked] = await prisma.$queryRawUnsafe<{ count: bigint }[]>(
+        `SELECT COUNT(*) AS count FROM "public"."queue_jobs" WHERE "queue" = $1`,
+        "schema-scoped",
+      );
+      expect(Number(leaked?.count)).toBe(0);
+    });
+    afterAll(async () => {
+      await scopedPrisma.$disconnect();
     });
   });
 
