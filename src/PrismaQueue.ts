@@ -42,6 +42,17 @@ export type PrismaQueueOptions<C = unknown> = {
   jobInterval?: number;
   tableName?: string;
   /**
+   * Schema holding the queue table, for a deployment scoped to a schema other than `public` (i.e.
+   * one passing `{ schema }` to its driver adapter). Defaults to `null`, which names the table
+   * unqualified and lets it resolve through the connection's `search_path`.
+   *
+   * Needed because the dequeue path is raw SQL (`FOR UPDATE SKIP LOCKED` is not expressible through
+   * the delegate). Prisma qualifies delegate queries with the adapter's schema but sends raw queries
+   * as written, and the adapter does not change `search_path` — so without this the queue's two
+   * halves address different tables. Set it to the same schema the adapter was given.
+   */
+  schema?: string | null;
+  /**
    * When to delete a job row after it completes. `"success"` deletes successful jobs (dead-letters
    * retained); `"always"` deletes successes *and* dead-letters — an explicit opt-out of DLQ
    * retention; `"never"` (default) keeps everything. Under `"never"`/`"success"` the dead-letter
@@ -200,6 +211,7 @@ export class PrismaQueue<
       prisma,
       name = "default",
       tableName = "queue_jobs",
+      schema = null,
       maxAttempts = DEFAULT_MAX_ATTEMPTS,
       maxConcurrency = DEFAULT_MAX_CONCURRENCY,
       pollInterval = DEFAULT_POLL_INTERVAL,
@@ -224,10 +236,12 @@ export class PrismaQueue<
 
     this.name = name;
     this.#prisma = prisma;
-    this.#escapedTableName = escape(tableName);
+    // Escaped separately and joined, so neither part can be used to inject the other.
+    this.#escapedTableName = schema ? `${escape(schema)}.${escape(tableName)}` : escape(tableName);
     this.#delegateKey = delegateKey;
     this.config = {
       tableName,
+      schema,
       maxAttempts,
       maxConcurrency,
       pollInterval,
