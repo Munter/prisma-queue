@@ -564,9 +564,6 @@ describe("PrismaQueue", () => {
       );
       expect(Number(leaked?.count)).toBe(0);
     });
-    afterAll(async () => {
-      await scopedPrisma.$disconnect();
-    });
   });
 
   describe("maxConcurrency", () => {
