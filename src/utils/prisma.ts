@@ -1,19 +1,12 @@
 /**
- * Reads the schema a Prisma driver adapter qualifies its queries with, as configured by
- * `new PrismaPg(config, { schema })`.
+ * Reads the schema a Prisma driver adapter was configured with (`new PrismaPg(config, { schema })`).
  *
- * Why the queue needs it: Prisma qualifies *model* queries with that schema but sends *raw* queries
- * as written, so the queue's hand-built SQL would name `"queue_jobs"` bare and resolve it against
- * the connection's `search_path` — a different table from the one `enqueue` writes through the
- * delegate. The adapter does not touch `search_path`, so the schema cannot be read back from the
- * connection; it exists only on the adapter instance the caller handed to `new PrismaClient(...)`.
- *
- * The read goes through client internals because the driver-adapter interface exposes no accessor
- * for it. `_engineConfig.adapter` is declared in Prisma's own runtime types (`EngineConfig`), and is
- * the same object on a plain client, an extended client and a transaction-scoped client; the
- * factory's `schema` is not part of `SqlDriverAdapterFactory`, so it is read structurally. Hence
- * this fails soft: any unrecognised shape yields `undefined` and the queue names its table
- * unqualified, exactly as it did before.
+ * Prisma qualifies delegate queries with that schema but sends raw queries as written and leaves the
+ * connection's `search_path` alone, so the queue's hand-built SQL must carry the schema itself. The
+ * driver-adapter interface exposes no accessor for it, hence the structural read through
+ * `_engineConfig.adapter` — declared in Prisma's own `EngineConfig` runtime type, and the same object
+ * on a plain, extended or transaction-scoped client. Fails soft: an unrecognised shape yields
+ * `undefined` and the table name stays unqualified, exactly as before.
  */
 type SchemaCarryingClient = {
   _engineConfig?: { adapter?: { options?: { schema?: unknown } } };

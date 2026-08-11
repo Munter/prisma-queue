@@ -21,8 +21,7 @@ describe("getClientSchema", () => {
     expect(getClientSchema(new PrismaClient({ adapter }))).toBeUndefined();
   });
   it("should return undefined rather than throw on a client it does not recognise", () => {
-    // The read is structural, so an unfamiliar client (or a future Prisma internal layout) has to
-    // degrade to the unqualified table name instead of failing at construction.
+    // The read is structural — an unfamiliar client shape degrades to the unqualified table name.
     expect(getClientSchema(undefined)).toBeUndefined();
     expect(getClientSchema({})).toBeUndefined();
     expect(getClientSchema({ _engineConfig: {} })).toBeUndefined();

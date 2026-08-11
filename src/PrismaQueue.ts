@@ -225,10 +225,8 @@ export class PrismaQueue<
 
     this.name = name;
     this.#prisma = prisma;
-    // Prisma qualifies delegate queries with the driver adapter's schema but sends raw SQL as
-    // written, so the table name used below has to carry that schema itself or the two halves of
-    // the queue would address different tables. Unqualified when the client has no schema
-    // configured (the `public`/`search_path` case), which is every deployment that works today.
+    // Delegate queries are qualified with the adapter's schema, but raw SQL is sent as written —
+    // qualify the table with the client's schema so both halves of the queue address the same table.
     const schema = getClientSchema(prisma);
     this.#escapedTableName = schema ? `${escape(schema)}.${escape(tableName)}` : escape(tableName);
     this.#delegateKey = delegateKey;

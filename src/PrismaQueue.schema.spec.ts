@@ -1,18 +1,14 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { createQueue } from "src/index";
+import { waitForNextEvent, type EmailJobPayload, type EmailJobResult } from "test/utils";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { PrismaClient } from "../prisma/client/client.js";
 
-/**
- * A deployment can scope Prisma to a schema other than `public` by passing `{ schema }` to the
- * driver adapter — that is how per-branch preview environments isolate themselves inside a single
- * database. Prisma qualifies its *delegate* queries with that schema but sends *raw* queries as
- * written, and it leaves `search_path` alone, so the queue's hand-built SQL has to carry the schema
- * itself. Otherwise `enqueue` (a delegate call) and `dequeue` (raw SQL) address two different
- * tables: nothing is ever picked up, and where no `public.queue_jobs` exists every dequeue fails
- * with `42P01 relation "queue_jobs" does not exist`.
- */
+// Prisma qualifies delegate queries with the driver adapter's schema (`new PrismaPg(config,
+// { schema })`) but sends raw queries as written, where the table resolves through the connection's
+// `search_path` instead. The queue reads the schema off the client so its raw SQL addresses the
+// table the delegate actually uses.
 const SCHEMA = "prisma_queue_schema_test";
 const QUEUE_NAME = "schema-scoped";
 
@@ -22,53 +18,47 @@ type Client = typeof prisma;
 
 describe("PrismaQueue with a schema-scoped client", () => {
   beforeAll(async () => {
-    // A client on the default schema, used only to build the test schema. The table is cloned from
-    // the pushed `public.queue_jobs` so it cannot drift from the shipped model.
+    // Build the scoped schema with a client on the default schema, cloning the pushed
+    // `public.queue_jobs` so the table cannot drift from the shipped model.
     const setupPrisma = new PrismaClient({
       adapter: new PrismaPg({ connectionString: process.env["DATABASE_URL"] }),
     });
-    await setupPrisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE;`);
-    await setupPrisma.$executeRawUnsafe(`CREATE SCHEMA "${SCHEMA}";`);
+    await setupPrisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS "${SCHEMA}" CASCADE`);
+    await setupPrisma.$executeRawUnsafe(`CREATE SCHEMA "${SCHEMA}"`);
     await setupPrisma.$executeRawUnsafe(
-      `CREATE TABLE "${SCHEMA}"."queue_jobs" (LIKE "public"."queue_jobs" INCLUDING ALL);`,
+      `CREATE TABLE "${SCHEMA}"."queue_jobs" (LIKE "public"."queue_jobs" INCLUDING ALL)`,
     );
     await setupPrisma.$disconnect();
   });
-
   afterAll(async () => {
     await prisma.$disconnect();
   });
-
-  it("should process a job whose table lives outside the search_path", async () => {
-    const queue = createQueue<{ email: string }, { code: string }, Client>(
+  it("should properly process a job in a schema outside the search_path", async () => {
+    const queue = createQueue<EmailJobPayload, EmailJobResult, Client>(
       { prisma, name: QUEUE_NAME, pollInterval: 100, transactional: true },
       async () => ({ code: "200" }),
     );
-
     const job = await queue.enqueue({ email: "foo@bar.com" });
-    expect(job.id).toBeDefined();
-
-    // Settles on the first outcome either way, so an unqualified dequeue surfaces its `42P01`
-    // instead of hanging until the test times out.
-    const outcome = new Promise<unknown>((resolve, reject) => {
-      queue.once("success", resolve);
-      queue.once("error", reject);
-    });
+    // Race success against "error" so a regression fails with the database error, not a timeout.
+    const outcome = Promise.race([
+      waitForNextEvent(queue, "success"),
+      waitForNextEvent(queue, "error").then((error) => Promise.reject(error)),
+    ]);
     void queue.start();
     await expect(outcome).resolves.toEqual({ code: "200" });
     await queue.stop();
-
-    // Both halves of the queue addressed the scoped table, and none of it leaked into `public`.
-    expect(await queue.size()).toBe(0);
+    const record = (await job.fetch())!;
+    expect(record.finishedAt).toBeInstanceOf(Date);
+    // The row lives in the scoped schema — enqueue and dequeue addressed the same table.
     const [scoped] = await prisma.$queryRawUnsafe<{ count: bigint }[]>(
-      `SELECT COUNT(*) AS count FROM "${SCHEMA}"."queue_jobs" WHERE "queue" = $1;`,
+      `SELECT COUNT(*) AS count FROM "${SCHEMA}"."queue_jobs" WHERE "queue" = $1`,
       QUEUE_NAME,
     );
     expect(Number(scoped?.count)).toBe(1);
-    const [public_] = await prisma.$queryRawUnsafe<{ count: bigint }[]>(
-      `SELECT COUNT(*) AS count FROM "public"."queue_jobs" WHERE "queue" = $1;`,
+    const [leaked] = await prisma.$queryRawUnsafe<{ count: bigint }[]>(
+      `SELECT COUNT(*) AS count FROM "public"."queue_jobs" WHERE "queue" = $1`,
       QUEUE_NAME,
     );
-    expect(Number(public_?.count)).toBe(0);
+    expect(Number(leaked?.count)).toBe(0);
   });
 });
