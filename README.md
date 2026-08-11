@@ -146,6 +146,7 @@ main();
 | `pollInterval` | `number` | `10000` | Polling interval in ms |
 | `jobInterval` | `number` | `50` | Delay between job dispatches in ms |
 | `tableName` | `string` | `"queue_jobs"` | Database table name (must match `@@map` in your schema) |
+| `schema` | `string \| null` | `null` | Schema holding the queue table, for a client scoped to a schema other than `public`; `null` resolves through `search_path` |
 | `deleteOn` | `"success" \| "always" \| "never"` | `"never"` | When to delete completed jobs. `"success"` deletes successes (dead-letters retained); `"always"` also deletes dead-letters (opt out of DLQ); `"never"` keeps everything |
 | `transactionTimeout` | `number` | `1800000` | Transaction timeout in ms (30 min), transactional mode only |
 | `transactionWarningTimeout` | `number \| null` | `transactionTimeout / 2` | Warn if a transactional worker holds its transaction longer than this (ms); `0`/`null` disables |
@@ -154,6 +155,22 @@ main();
 | `transactional` | `boolean` | `false` | Run worker inside the dequeue transaction (exactly-once); default is at-least-once |
 | `staleTimeout` | `number \| null` | `21600000` | Lease (ms, 6h) after which a claimed-but-unfinished job is auto-reclaimed (non-transactional only); `0`/`null` disables |
 | `jobTimeout` | `number \| null` | `null` | Per-job wall-clock timeout (ms, non-transactional only); aborts the job's `signal` and fails the attempt |
+
+### Non-public Schemas
+
+If your client is scoped to a schema other than `public` via the driver adapter, pass the same schema to the queue:
+
+```ts
+const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL }, { schema: "tenant_1" });
+export const prisma = new PrismaClient({ adapter });
+
+// Reads and writes "tenant_1"."queue_jobs"
+const queue = createQueue({ prisma, name: "email", schema: "tenant_1" }, worker);
+```
+
+Prisma qualifies model queries with the adapter's schema but sends raw queries as written — and the dequeue path is raw SQL (`FOR UPDATE SKIP LOCKED`), so without `schema` it would resolve `queue_jobs` through the connection's `search_path` and read a different table than `enqueue` writes.
+
+> **Note**: `schema` and `tableName` are escaped as two separate identifiers — a schema cannot be encoded into `tableName`.
 
 ### Events
 
