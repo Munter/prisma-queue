@@ -33,3 +33,9 @@ prisma.$on("query", (queryEvent) => {
   const { query, duration, params } = queryEvent;
   debug(`${query} with params=${params} (took ${duration}ms)`);
 });
+
+/** A separate client scoped to `schema` via the driver adapter, mirroring a multi-schema deployment. */
+export const createScopedPrisma = (schema: string) =>
+  new PrismaClient({
+    adapter: new PrismaPg({ connectionString: process.env["DATABASE_URL"] }, { schema }),
+  });

@@ -155,6 +155,22 @@ main();
 | `staleTimeout` | `number \| null` | `21600000` | Lease (ms, 6h) after which a claimed-but-unfinished job is auto-reclaimed (non-transactional only); `0`/`null` disables |
 | `jobTimeout` | `number \| null` | `null` | Per-job wall-clock timeout (ms, non-transactional only); aborts the job's `signal` and fails the attempt |
 
+### Non-public Schemas
+
+If your client is scoped to a schema other than `public` via the driver adapter, the queue picks that schema up from the client and qualifies its own SQL with it — no configuration needed:
+
+```ts
+const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL }, { schema: "tenant_1" });
+export const prisma = new PrismaClient({ adapter });
+
+// Reads and writes "tenant_1"."queue_jobs"
+const queue = createQueue({ prisma, name: "email" }, worker);
+```
+
+Prisma qualifies model queries with the adapter's schema but sends raw queries as written — and the dequeue path is raw SQL (`FOR UPDATE SKIP LOCKED`), so it would otherwise resolve `queue_jobs` through the connection's `search_path` and read a different table than `enqueue` writes.
+
+> **Note**: `tableName` remains the table name alone — it is escaped as a single identifier, so a schema cannot be encoded into it.
+
 ### Events
 
 The queue emits typed events:

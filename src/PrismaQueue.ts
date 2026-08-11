@@ -23,6 +23,7 @@ import {
   calculateDelay,
   debug,
   escape,
+  getClientSchema,
   intervalToMs,
   MAX_TIMEOUT_DELAY,
   serializeError,
@@ -224,7 +225,10 @@ export class PrismaQueue<
 
     this.name = name;
     this.#prisma = prisma;
-    this.#escapedTableName = escape(tableName);
+    // Delegate queries are qualified with the adapter's schema, but raw SQL is sent as written —
+    // qualify the table with the client's schema so both halves of the queue address the same table.
+    const schema = getClientSchema(prisma);
+    this.#escapedTableName = schema ? `${escape(schema)}.${escape(tableName)}` : escape(tableName);
     this.#delegateKey = delegateKey;
     this.config = {
       tableName,
