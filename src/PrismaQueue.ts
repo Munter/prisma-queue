@@ -42,14 +42,10 @@ export type PrismaQueueOptions<C = unknown> = {
   jobInterval?: number;
   tableName?: string;
   /**
-   * Schema holding the queue table, for a deployment scoped to a schema other than `public` (i.e.
-   * one passing `{ schema }` to its driver adapter). Defaults to `null`, which names the table
-   * unqualified and lets it resolve through the connection's `search_path`.
-   *
-   * Needed because the dequeue path is raw SQL (`FOR UPDATE SKIP LOCKED` is not expressible through
-   * the delegate). Prisma qualifies delegate queries with the adapter's schema but sends raw queries
-   * as written, and the adapter does not change `search_path` — so without this the queue's two
-   * halves address different tables. Set it to the same schema the adapter was given.
+   * Schema holding the queue table — set it to the schema your driver adapter is scoped to. Prisma
+   * qualifies delegate queries with the adapter's schema but sends the queue's raw SQL as written,
+   * so outside `public` the table must be qualified here too. Defaults to `null`, which resolves
+   * the table through the connection's `search_path`.
    */
   schema?: string | null;
   /**

@@ -156,23 +156,21 @@ main();
 | `staleTimeout` | `number \| null` | `21600000` | Lease (ms, 6h) after which a claimed-but-unfinished job is auto-reclaimed (non-transactional only); `0`/`null` disables |
 | `jobTimeout` | `number \| null` | `null` | Per-job wall-clock timeout (ms, non-transactional only); aborts the job's `signal` and fails the attempt |
 
-### Non-public schemas
+### Non-public Schemas
 
-If you scope your client to a schema other than `public` by passing `{ schema }` to the driver adapter, pass the same schema to the queue:
+If your client is scoped to a schema other than `public` via the driver adapter, pass the same schema to the queue:
 
 ```ts
 const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL }, { schema: "tenant_1" });
 export const prisma = new PrismaClient({ adapter });
 
-// Reads and writes "tenant_1"."queue_jobs".
+// Reads and writes "tenant_1"."queue_jobs"
 const queue = createQueue({ prisma, name: "email", schema: "tenant_1" }, worker);
 ```
 
-This is required because the queue's dequeue path is hand-written SQL (`FOR UPDATE SKIP LOCKED` is not expressible through the Prisma delegate). Prisma qualifies delegate queries with the adapter's schema but sends raw queries as written, and the adapter does not change the connection's `search_path` — so without `schema`, `enqueue` and `dequeue` address two different tables. Nothing is ever picked up, and where the scoped schema is the only one holding a `queue_jobs` table, every dequeue fails with `42P01 relation "queue_jobs" does not exist`.
+Prisma qualifies model queries with the adapter's schema but sends raw queries as written — and the dequeue path is raw SQL (`FOR UPDATE SKIP LOCKED`), so without `schema` it would resolve `queue_jobs` through the connection's `search_path` and read a different table than `enqueue` writes.
 
-The failure only appears once jobs are actually enqueued and polled, so it survives a test suite that never runs a worker.
-
-`schema` and `tableName` are escaped separately as two identifiers, so do not try to encode a schema in `tableName`.
+> **Note**: `schema` and `tableName` are escaped as two separate identifiers — a schema cannot be encoded into `tableName`.
 
 ### Events
 
